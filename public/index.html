@@ -35,6 +35,19 @@
         </div>
       </div>
     </dialog>
+    <dialog id="import-dialog" aria-labelledby="import-title">
+      <div class="dialog-form">
+        <p class="eyebrow">LOCAL FILE IMPORT</p>
+        <h2 id="import-title">Review 1Password import</h2>
+        <p id="import-summary" class="intro"></p>
+        <p class="warning">1PUX exports are plaintext before import. Keep the file private and delete it after importing.</p>
+        <div class="dialog-actions">
+          <button class="quiet-button" id="cancel-import" type="button">Cancel</button>
+          <button class="danger-button" id="replace-import" type="button">Replace vault</button>
+          <button class="primary-button" id="merge-import" type="button">Merge into vault</button>
+        </div>
+      </div>
+    </dialog>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </body>
 </html>

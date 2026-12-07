@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101513">
+    <title>AllPassy · Private by design</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <main id="main" class="gate"></main>
+    <dialog id="record-dialog" aria-labelledby="dialog-title">
+      <form id="record-form" method="dialog" class="dialog-form">
+        <header class="dialog-header">
+          <div><p class="eyebrow">YOUR PRIVATE COLLECTION</p><h2 id="dialog-title">New record</h2></div>
+          <button class="icon-button" type="button" data-close aria-label="Close dialog">×</button>
+        </header>
+        <label>Category<select name="category" id="record-category" required></select></label>
+        <label>Title<input name="title" required maxlength="120" autocomplete="off"></label>
+        <div id="dynamic-fields"></div>
+        <fieldset class="custom-fields"><legend>Additional details</legend><div id="custom-fields"></div><button class="quiet-button" type="button" id="add-field">＋ Add a field</button></fieldset>
+        <div class="dialog-actions"><button class="quiet-button" type="button" data-close>Cancel</button><button class="primary-button" type="submit">Save record</button></div>
+      </form>
+    </dialog>
+    <dialog id="delete-dialog" aria-labelledby="delete-title">
+      <div class="dialog-form">
+        <p class="eyebrow">REMOVE RECORD</p>
+        <h2 id="delete-title">Delete this record?</h2>
+        <p id="delete-description" class="intro"></p>
+        <div class="dialog-actions">
+          <button class="quiet-button" id="cancel-delete" type="button">Keep record</button>
+          <button class="danger-button" id="confirm-delete" type="button">Delete permanently</button>
+        </div>
+      </div>
+    </dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

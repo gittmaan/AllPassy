@@ -1,5 +1,6 @@
+import { availableStorageBytes, ensureEnvelopeFits, envelopeSizeBytes, migrateLegacyEnvelope } from '../public/src/storage.js';
 import { describe, expect, test } from 'bun:test';
-import { createRecord, filterRecords, openVault, parseBackup, sealVault, serializeBackup, validateState } from '../public/src/vault.js';
+import { createRecord, filterRecords, mergeVaultStates, openVault, parseBackup, sealVault, serializeBackup, validateState } from '../public/src/vault.js';
 
 const sample = { version: 1, records: [{ id: 'one', category: 'login', title: 'Mail', fields: { username: 'ava', password: 'secret' } }] };
 
@@ -28,6 +29,35 @@ const sample = { version: 1, records: [{ id: 'one', category: 'login', title: 'M
     expect(() => validateState({ version: 1, records: [{ ...sample.records[0], fields: { body: 'x'.repeat(2001) } }] })).toThrow('Invalid vault field.');
     expect(() => validateState({ version: 1, records: [{ ...sample.records[0], createdAt: 12 }] })).toThrow('Invalid vault record metadata.');
   });
+describe('attachment state', () => {
+  test('criterion 3: attachment bytes validate and remain encrypted in vault backups', async () => {
+    const state = { version: 2, records: [{ id: 'item', category: 'custom', title: 'Document', fields: {}, attachmentIds: ['file'], sourceData: { categoryUuid: 'unknown' } }], attachments: [{ id: 'file', name: 'file.txt', mimeType: 'text/plain', size: 3, dataBase64: 'AQID' }] };
+    validateState(state);
+    const envelope = await sealVault('correct horse battery staple', state);
+    const backup = serializeBackup(envelope);
+    expect(backup).not.toContain('AQID');
+    expect(await openVault('correct horse battery staple', parseBackup(backup))).toEqual(state);
+    expect(() => validateState({ ...state, records: [{ ...state.records[0], attachmentIds: ['missing'] }] })).toThrow('Missing referenced attachment.');
+  });
+});
+describe('1PUX merge behavior', () => {
+  test('criterion 4: merging the same source item twice does not duplicate its record or attachment', () => {
+    const item = { id: 'random-1', category: 'login', title: 'Imported', fields: {}, attachmentIds: ['file-a'], sourceData: { format: '1PUX', account: 'account', vault: 'vault', item: { uuid: 'item' } } };
+    const imported = { version: 2, records: [item], attachments: [{ id: 'file-a', name: 'file.txt', mimeType: 'text/plain', size: 0, dataBase64: '', sourcePath: 'files/file-a___file.txt' }], sourceMetadata: { format: '1PUX' } };
+    const once = mergeVaultStates({ version: 1, records: [] }, imported);
+    const twice = mergeVaultStates(once, imported);
+    expect(twice.records).toHaveLength(1);
+    expect(twice.attachments).toHaveLength(1);
+    const orphan = { ...imported, records: [{ id: 'random-2', category: 'custom', title: 'Loose file', fields: { sourcePath: 'files/orphan.dat' }, attachmentIds: ['file-b'], sourceData: { format: '1PUX', orphanFile: true } }], attachments: [{ id: 'file-b', name: 'orphan.dat', mimeType: 'application/octet-stream', size: 0, dataBase64: '', sourcePath: 'files/orphan.dat' }] };
+    const withOrphan = mergeVaultStates(twice, orphan);
+    expect(mergeVaultStates(withOrphan, orphan).records).toHaveLength(2);
+    expect(mergeVaultStates(withOrphan, orphan).attachments).toHaveLength(2);
+    const anotherOrphan = { ...orphan, records: [{ ...orphan.records[0], id: 'random-3', fields: { sourcePath: 'another/orphan.dat' }, attachmentIds: ['file-c'], sourceData: { format: '1PUX', orphanFile: true, sourcePath: 'another/orphan.dat' } }], attachments: [{ ...orphan.attachments[0], id: 'file-c', sourcePath: 'another/orphan.dat' }] };
+    const twoFiles = mergeVaultStates(withOrphan, anotherOrphan);
+    expect(twoFiles.records).toHaveLength(3);
+    expect(twoFiles.attachments).toHaveLength(3);
+  });
+});
 });
 
 describe('record filtering', () => {
@@ -49,5 +79,26 @@ describe('encrypted backup data', () => {
     expect(backup).not.toContain('secret');
     expect(await openVault('correct horse battery staple', parseBackup(backup))).toEqual(sample);
     expect(() => parseBackup(JSON.stringify({ format: 'allpassy-encrypted-vault', version: 1, kdf: 'PBKDF2-SHA-256', iterations: 1, salt: 'x', iv: 'x', ciphertext: 'x' }))).toThrow('Invalid encrypted backup.');
+  });
+});
+describe('storage migration', () => {
+  test('criterion 3: removes legacy data only after IndexedDB write succeeds', async () => {
+    const calls = [];
+    const legacy = JSON.stringify({ version: 1, ciphertext: 'encrypted' });
+    const migrated = await migrateLegacyEnvelope(legacy, async (value) => calls.push(['save', value]), () => calls.push(['remove']));
+    expect(migrated.ciphertext).toBe('encrypted');
+    expect(calls.map(([name]) => name)).toEqual(['save', 'remove']);
+    const failedCalls = [];
+    await expect(migrateLegacyEnvelope(legacy, async () => { throw new Error('disk full'); }, () => failedCalls.push('remove'))).rejects.toThrow('disk full');
+    expect(failedCalls).toEqual([]);
+  });
+
+  test('criterion 4: quota estimate accounts for current envelope replacement', async () => {
+    expect(await availableStorageBytes({ estimate: async () => ({ quota: 1000, usage: 700 }), currentEnvelopeBytes: 120 })).toBe(420);
+    expect(envelopeSizeBytes({ ciphertext: 'abc' })).toBeGreaterThan(3);
+  });
+  test('criterion 4: quota guard rejects before the storage write', () => {
+    expect(() => ensureEnvelopeFits({ ciphertext: '12345' }, 100)).not.toThrow();
+    expect(() => ensureEnvelopeFits({ ciphertext: '12345' }, 1)).toThrow('The imported vault exceeds available browser storage. Nothing was changed.');
   });
 });

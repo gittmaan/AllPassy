@@ -47,15 +47,48 @@ export async function openVault(password, envelope) {
 }
 
 export function validateState(state) {
-  if (!state || state.version !== 1 || !Array.isArray(state.records)) throw new Error('Invalid vault content.');
+  if (!state || ![1, 2].includes(state.version) || !Array.isArray(state.records)) throw new Error('Invalid vault content.');
   const ids = new Set();
+  const attachmentIds = new Set();
+  const attachments = state.version === 2 ? state.attachments : [];
+  if (state.version === 2 && (!Array.isArray(attachments) || (state.sourceMetadata !== undefined && (!state.sourceMetadata || typeof state.sourceMetadata !== 'object' || Array.isArray(state.sourceMetadata))))) throw new Error('Invalid vault attachments.');
   for (const record of state.records) {
     if (!record || typeof record.id !== 'string' || !record.id || ids.has(record.id) || typeof record.title !== 'string' || !record.title.trim() || typeof record.category !== 'string' || !record.category || !record.fields || typeof record.fields !== 'object' || Array.isArray(record.fields)) throw new Error('Invalid vault record.');
     if (Object.entries(record.fields).some(([key, value]) => !key.trim() || key.length > 60 || typeof value !== 'string' || value.length > 2000)) throw new Error('Invalid vault field.');
     if ((record.createdAt !== undefined && typeof record.createdAt !== 'string') || (record.updatedAt !== undefined && typeof record.updatedAt !== 'string')) throw new Error('Invalid vault record metadata.');
+    if (record.sourceData !== undefined && (!record.sourceData || typeof record.sourceData !== 'object' || Array.isArray(record.sourceData))) throw new Error('Invalid source item payload.');
+    if (record.attachmentIds !== undefined && (!Array.isArray(record.attachmentIds) || record.attachmentIds.some((id) => typeof id !== 'string'))) throw new Error('Invalid attachment references.');
     ids.add(record.id);
   }
+  for (const attachment of attachments) {
+    if (!attachment || typeof attachment.id !== 'string' || !attachment.id || attachmentIds.has(attachment.id) || typeof attachment.name !== 'string' || typeof attachment.mimeType !== 'string' || !Number.isSafeInteger(attachment.size) || attachment.size < 0 || typeof attachment.dataBase64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(attachment.dataBase64)) throw new Error('Invalid vault attachment.');
+    const padding = attachment.dataBase64.endsWith('==') ? 2 : attachment.dataBase64.endsWith('=') ? 1 : 0;
+    if (Math.floor(attachment.dataBase64.length * 3 / 4) - padding !== attachment.size) throw new Error('Invalid vault attachment size.');
+    attachmentIds.add(attachment.id);
+  }
+  for (const record of state.records) if (record.attachmentIds?.some((id) => !attachmentIds.has(id))) throw new Error('Missing referenced attachment.');
   return state;
+}
+
+function importIdentity(record) {
+  if (record.sourceData?.format !== '1PUX') return null;
+  const source = record.sourceData;
+  return source.orphanFile ? JSON.stringify(['file', source.sourcePath ?? record.fields.sourcePath]) : JSON.stringify(['item', source.account, source.vault, source.item?.uuid]);
+}
+
+export function mergeVaultStates(current, incoming) {
+  const existing = new Set(current.records.map(importIdentity).filter(Boolean));
+  const records = incoming.records.filter((record) => !importIdentity(record) || !existing.has(importIdentity(record)));
+  const referenced = new Set(records.flatMap((record) => record.attachmentIds ?? []));
+  const attachments = incoming.attachments.filter((attachment) => referenced.has(attachment.id));
+  const sources = [...(current.sourceMetadata?.sources ?? (current.sourceMetadata ? [current.sourceMetadata] : []))];
+  if (incoming.sourceMetadata) sources.push(incoming.sourceMetadata);
+  return {
+    version: 2,
+    records: [...current.records, ...records],
+    attachments: [...(current.attachments ?? []), ...attachments],
+    sourceMetadata: { sources },
+  };
 }
 
 export function serializeBackup(envelope) {

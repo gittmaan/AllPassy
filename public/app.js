@@ -1,4 +1,4 @@
-import { createRecord, filterRecords, mergeVaultStates, openVault, parseBackup, sealVault, serializeBackup, validateState } from './src/vault.js';
+import { createRecord, filterRecords, mergeVaultStates, openVault, parseBackup, removeRecord, restoreBackup, sealVault, serializeBackup, validateState } from './src/vault.js';
 import { parse1Pux } from './src/onepux.js';
 import { availableStorageBytes, compareAndSaveEnvelope, ensureEnvelopeFits, envelopeSizeBytes, loadEnvelope, saveEnvelope } from './src/storage.js';
 
@@ -157,7 +157,7 @@ async function deleteRecord(id) {
   });
   if (!accepted) return;
   try {
-    const nextVault = { ...vault, records: vault.records.filter((item) => item.id !== id) };
+    const nextVault = removeRecord(vault, id);
     await commitState(nextVault);
     if (selectedRecord?.id === id) selectedRecord = null;
     renderWorkspace();
@@ -240,25 +240,65 @@ function cancelOnePuxImport() {
   document.querySelector('#import-dialog').close();
 }
 
-async function importBackup(event) {
-  const input = event.currentTarget;
-  const file = input.files?.[0];
-  if (!file) return;
+let pendingBackup = null;
+let pendingBackupEnvelope = null;
+const backupDialog = document.querySelector('#backup-dialog');
+const backupForm = document.querySelector('#backup-form');
+function requestBackupPassword(envelope, currentEnvelope) {
+  pendingBackup = envelope;
+  pendingBackupEnvelope = currentEnvelope;
+  document.querySelector('#backup-description').textContent = 'Enter the master password of the backup file to replace this vault.';
+  document.querySelector('#backup-error').textContent = '';
+  backupForm.elements.password.value = '';
+  backupDialog.showModal();
+  backupForm.elements.password.focus();
+}
+document.querySelector('#cancel-backup').addEventListener('click', () => { pendingBackup = null; pendingBackupEnvelope = null; backupDialog.close(); });
+backupDialog.addEventListener('cancel', () => { pendingBackup = null; pendingBackupEnvelope = null; });
+backupForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const envelope = pendingBackup;
+  const currentEnvelope = pendingBackupEnvelope;
+  const password = new FormData(backupForm).get('password');
+  const error = document.querySelector('#backup-error');
+  error.textContent = '';
+  if (!envelope || typeof password !== 'string') return;
+  const submit = backupForm.querySelector('[type=submit]');
+  submit.disabled = true;
   try {
-    const envelope = parseBackup(await file.text());
-    const password = prompt('Enter the backup’s master password to verify it.');
-    if (!password) return;
-    const importedVault = validateState(await openVault(password, envelope));
-    if (unlocked && !confirm('Replace this browser’s current vault with the imported backup?')) return;
-    await saveEnvelope(envelope);
+    const importedVault = await restoreBackup({
+      envelope,
+      password,
+      currentEnvelope,
+      save: async (expected, sealed) => {
+        ensureEnvelopeFits(sealed, await availableStorageBytes({ currentEnvelopeBytes: expected ? envelopeSizeBytes(expected) : 0 }));
+        await compareAndSaveEnvelope(expected, sealed);
+      },
+    });
+    pendingBackup = null;
+    pendingBackupEnvelope = null;
+    backupDialog.close();
     vault = importedVault;
     sessionPassword = password;
     unlocked = true;
     selectedRecord = null;
     renderWorkspace();
     announce('Encrypted backup imported.');
-  } catch (error) { announce(error.message || 'Could not import that backup.', true); }
-  finally { input.value = ''; }
+  } catch (reason) {
+    error.textContent = reason.message || 'Could not import that backup.';
+    pendingBackupEnvelope = await loadEnvelope().catch(() => pendingBackupEnvelope);
+  } finally { submit.disabled = false; }
+});
+async function importBackup(event) {
+  const input = event.currentTarget;
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    const envelope = parseBackup(await file.text());
+    requestBackupPassword(envelope, await loadEnvelope());
+  } catch (error) {
+    announce(error.message || 'Could not import that backup.', true);
+  } finally { input.value = ''; }
 }
 function lockVault() {
   unlocked = false;

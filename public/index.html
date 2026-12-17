@@ -48,6 +48,19 @@
         </div>
       </div>
     </dialog>
+    <dialog id="backup-dialog" aria-labelledby="backup-title">
+      <form id="backup-form" class="dialog-form">
+        <p class="eyebrow">RESTORE BACKUP</p>
+        <h2 id="backup-title">Verify encrypted backup</h2>
+        <p id="backup-description" class="intro"></p>
+        <p id="backup-error" class="field-error" role="alert"></p>
+        <label>Backup master password<input id="backup-password" name="password" type="password" required minlength="12" autocomplete="off"></label>
+        <div class="dialog-actions">
+          <button class="quiet-button" id="cancel-backup" type="button">Cancel</button>
+          <button class="primary-button" type="submit">Restore backup</button>
+        </div>
+      </form>
+    </dialog>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </body>
 </html>

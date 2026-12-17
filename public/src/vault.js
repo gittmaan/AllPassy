@@ -91,6 +91,24 @@ export function mergeVaultStates(current, incoming) {
   };
 }
 
+export async function restoreBackup({ envelope, password, currentEnvelope, save }) {
+  const state = validateState(await openVault(password, envelope));
+  const sealed = await sealVault(password, state);
+  await save(currentEnvelope, sealed);
+  return state;
+}
+
+export function pruneAttachments(state) {
+  const referenced = new Set(state.records.flatMap((record) => record.attachmentIds ?? []));
+  return (state.attachments ?? []).filter((attachment) => referenced.has(attachment.id));
+}
+
+export function removeRecord(state, id) {
+  const records = state.records.filter((record) => record.id !== id);
+  const attachments = pruneAttachments({ ...state, records });
+  return state.attachments === undefined ? { ...state, records } : { ...state, records, attachments };
+}
+
 export function serializeBackup(envelope) {
   return JSON.stringify({ format: 'allpassy-encrypted-vault', ...envelope }, null, 2);
 }

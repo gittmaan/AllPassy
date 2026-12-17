@@ -1,6 +1,6 @@
-import { availableStorageBytes, ensureEnvelopeFits, envelopeSizeBytes, migrateLegacyEnvelope } from '../public/src/storage.js';
+import { availableStorageBytes, compareAndSaveEnvelope, ensureEnvelopeFits, envelopeSizeBytes, migrateLegacyEnvelope } from '../public/src/storage.js';
 import { describe, expect, test } from 'bun:test';
-import { createRecord, filterRecords, mergeVaultStates, openVault, parseBackup, sealVault, serializeBackup, validateState } from '../public/src/vault.js';
+import { createRecord, filterRecords, mergeVaultStates, openVault, parseBackup, removeRecord, restoreBackup, sealVault, serializeBackup, validateState } from '../public/src/vault.js';
 
 const sample = { version: 1, records: [{ id: 'one', category: 'login', title: 'Mail', fields: { username: 'ava', password: 'secret' } }] };
 
@@ -38,6 +38,107 @@ describe('attachment state', () => {
     expect(backup).not.toContain('AQID');
     expect(await openVault('correct horse battery staple', parseBackup(backup))).toEqual(state);
     expect(() => validateState({ ...state, records: [{ ...state.records[0], attachmentIds: ['missing'] }] })).toThrow('Missing referenced attachment.');
+  });
+});
+function emptyStorage() { return { items: new Map(), getItem(key) { return this.items.get(key) ?? null; }, removeItem(key) { this.items.delete(key); } }; }
+
+function fakeIndexedDb(initial) {
+  const store = { value: initial };
+  const database = {
+    transaction() {
+      const transaction = { error: null, oncomplete: null, onabort: null, onerror: null };
+      const fail = () => queueMicrotask(() => transaction.onabort?.());
+      transaction.abort = fail;
+      transaction.objectStore = () => ({
+        get() {
+          const request = { result: store.value, error: null, onsuccess: null, onerror: null };
+          queueMicrotask(() => request.onsuccess?.());
+          return request;
+        },
+        put(value) {
+          store.value = value;
+          queueMicrotask(() => transaction.oncomplete?.());
+        },
+      });
+      return transaction;
+    },
+    close() {},
+  };
+  return {
+    open() {
+      const request = { result: database, error: null, onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null };
+      queueMicrotask(() => request.onsuccess?.());
+      return request;
+    },
+    stored: () => store.value,
+  };
+}
+
+describe('backup restore', () => {
+  test('criterion 1: restoring a backup never returns or stores the master password in cleartext', async () => {
+    const password = 'correct horse battery staple';
+    const envelope = await sealVault(password, sample);
+    let saved = null;
+    const result = await restoreBackup({ envelope, password, currentEnvelope: null, save: async (_expected, sealed) => { saved = sealed; } });
+    expect(result).toEqual(sample);
+    expect(JSON.stringify(result)).not.toContain(password);
+    expect(JSON.stringify(saved)).not.toContain('secret');
+  });
+
+  test('criterion 2: a stale backup restore fails and leaves the stored vault unchanged', async () => {
+    const staleEnvelope = await sealVault('correct horse battery staple', sample);
+    const changed = { version: 1, records: [{ id: 'two', category: 'note', title: 'Newer', fields: { body: 'changed in another tab' } }] };
+    const changedEnvelope = await sealVault('correct horse battery staple', changed);
+    // store moved on after the file was selected: snapshot differs from storage
+    const factory = fakeIndexedDb(changedEnvelope);
+    await expect(restoreBackup({ envelope: staleEnvelope, password: 'correct horse battery staple', currentEnvelope: staleEnvelope, save: (expected) => compareAndSaveEnvelope(expected, staleEnvelope, { factory, storage: emptyStorage() }) }))
+      .rejects.toThrow('Vault changed in another tab. Reload before importing.');
+    expect(factory.stored()).toBe(changedEnvelope);
+    // store unchanged since the file was selected: restore proceeds
+    const sameFactory = fakeIndexedDb(changedEnvelope);
+    const restored = await restoreBackup({ envelope: staleEnvelope, password: 'correct horse battery staple', currentEnvelope: changedEnvelope, save: (expected) => compareAndSaveEnvelope(expected, staleEnvelope, { factory: sameFactory, storage: emptyStorage() }) });
+    expect(restored).toEqual(sample);
+    expect(sameFactory.stored()).toBe(staleEnvelope);
+  });
+
+  test('criterion 1: a wrong backup password fails without writing', async () => {
+    const envelope = await sealVault('correct horse battery staple', sample);
+    const writes = [];
+    await expect(restoreBackup({ envelope, password: 'wrong password entirely', currentEnvelope: null, save: async () => writes.push(1) })).rejects.toThrow('Incorrect master password or damaged vault.');
+    expect(writes).toHaveLength(0);
+  });
+
+  test('criterion 1: the page has no native prompt and the backup field is masked', async () => {
+    const app = await Bun.file(new URL('../public/app.js', import.meta.url)).text();
+    const page = await Bun.file(new URL('../public/index.html', import.meta.url)).text();
+    expect(app).not.toMatch(/\bprompt\(/);
+    expect(page).toMatch(/<input id="backup-password"[^>]*type="password"/);
+  });
+});
+describe('record deletion', () => {
+  test('criterion 3: deleting a record through the vault state removes attachments no longer referenced', () => {
+    const state = { version: 2, records: [
+      { id: 'keep', category: 'custom', title: 'Keep', fields: {}, attachmentIds: ['file-a'] },
+      { id: 'drop', category: 'custom', title: 'Drop', fields: {}, attachmentIds: ['file-b'] },
+    ], attachments: [
+      { id: 'file-a', name: 'a.txt', mimeType: 'text/plain', size: 0, dataBase64: '' },
+      { id: 'file-b', name: 'b.txt', mimeType: 'text/plain', size: 0, dataBase64: '' },
+    ] };
+    const next = removeRecord(state, 'drop');
+    expect(next.records.map(({ id }) => id)).toEqual(['keep']);
+    expect(next.attachments.map(({ id }) => id)).toEqual(['file-a']);
+    expect(next.attachments.length).toBeLessThanOrEqual(state.attachments.length);
+    expect(() => validateState(next)).not.toThrow();
+  });
+
+  test('criterion 3: deleting from a version-1 vault keeps the vault valid and stores no attachments', () => {
+    const state = { version: 1, records: [
+      { id: 'one', category: 'note', title: 'One', fields: { body: 'x' } },
+      { id: 'two', category: 'note', title: 'Two', fields: { body: 'y' } },
+    ] };
+    const next = removeRecord(state, 'one');
+    expect(next).toEqual({ version: 1, records: [state.records[1]] });
+    expect(() => validateState(next)).not.toThrow();
   });
 });
 describe('1PUX merge behavior', () => {

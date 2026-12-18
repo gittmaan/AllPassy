@@ -19,3 +19,4 @@
 @media(max-width:780px){.record-list{max-height:46vh}}
 @media(max-width:400px){.workspace{padding:14px}.topbar{flex-wrap:wrap}.topbar .brand-caption{display:none}.top-actions{margin-left:auto;align-items:center}.workspace-head h1{font-size:28px}.top-actions button{font-size:11px}.unlock-card{padding:24px 19px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+.field-tools{display:flex;align-items:center;gap:6px;margin-top:6px}.field-tools input[type=number]{width:5.5em;padding:6px 8px}.field-tools .quiet-button{min-height:32px;padding:4px 10px;font-size:12px}

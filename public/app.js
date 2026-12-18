@@ -1,4 +1,4 @@
-import { createRecord, filterRecords, mergeVaultStates, openVault, parseBackup, removeRecord, restoreBackup, sealVault, serializeBackup, validateState } from './src/vault.js';
+import { createRecord, filterRecords, generatePassword, mergeVaultStates, openVault, parseBackup, removeRecord, restoreBackup, sealVault, serializeBackup, validateState } from './src/vault.js';
 import { parse1Pux } from './src/onepux.js';
 import { availableStorageBytes, compareAndSaveEnvelope, ensureEnvelopeFits, envelopeSizeBytes, loadEnvelope, saveEnvelope } from './src/storage.js';
 
@@ -115,7 +115,7 @@ function renderWorkspace() {
 }
 function renderCategoryFields(categoryId, values = {}) {
   const category = CATEGORIES[categoryId] ?? CATEGORIES.custom;
-  dynamicFields.innerHTML = category.fields.map(([key, label, type]) => '<label>' + label + (type === 'textarea' ? '<textarea name="field:' + key + '" autocomplete="off" maxlength="2000">' + escapeHtml(values[key] ?? '') + '</textarea>' : '<input name="field:' + key + '" type="' + type + '" value="' + escapeHtml(values[key] ?? '') + '" maxlength="2000" ' + (type === 'password' ? 'autocomplete="new-password"' : '') + ' autocorrect="off" autocapitalize="none" spellcheck="false">') + '</label>').join('');
+  dynamicFields.innerHTML = category.fields.map(([key, label, type]) => '<label>' + label + (type === 'textarea' ? '<textarea name="field:' + key + '" autocomplete="off" maxlength="2000">' + escapeHtml(values[key] ?? '') + '</textarea>' : '<input name="field:' + key + '" type="' + type + '" value="' + escapeHtml(values[key] ?? '') + '" maxlength="2000" ' + (type === 'password' ? 'autocomplete="new-password"' : '') + ' autocorrect="off" autocapitalize="none" spellcheck="false">' + (key === 'password' ? '<span class="field-tools"><input name="password-length" type="number" min="12" max="64" value="20" aria-label="Generated password length"> <button type="button" class="quiet-button" data-generate="' + key + '">Generate</button></span>' : '')) + '</label>').join('');
 }
 function addCustomField(key = '', value = '') {
   const row = document.createElement('div');
@@ -307,6 +307,14 @@ function lockVault() {
   selectedRecord = null;
   void renderGate().catch((error) => { main.innerHTML = '<section class="unlock-card"><h1>Vault unavailable.</h1><p role="alert">' + escapeHtml(error.message) + '</p></section>'; });
 }
+dynamicFields.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-generate]');
+  if (!button) return;
+  const length = dynamicFields.querySelector('[name="password-length"]')?.value;
+  const generated = generatePassword(length);
+  dynamicFields.querySelector('[name="field:' + button.dataset.generate + '"]').value = generated;
+  announce('Generated a ' + generated.length + '-character password. Save the record to keep it.');
+});
 document.querySelector('#add-field').addEventListener('click', () => addCustomField());
 document.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', () => dialog.close()));
 dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });

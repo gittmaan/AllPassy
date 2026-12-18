@@ -131,3 +131,36 @@ export function createRecord({ category, title, fields }) {
   const now = new Date().toISOString();
   return { id: crypto.randomUUID(), category, title: title.trim(), fields: Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, String(value)])), createdAt: now, updatedAt: now };
 }
+
+const LOWER = 'abcdefghijklmnopqrstuvwxyz';
+const UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const DIGITS = '0123456789';
+const SYMBOLS = '!@#$%^&*()-_=+[]{}:,.?/';
+const PASSWORD_MIN = 12;
+const PASSWORD_MAX = 64;
+const PASSWORD_DEFAULT = 20;
+
+function randomIndex(bound) {
+  // rejection sampling over 32-bit draws: never returns a biased index at any bound
+  const limit = 4294967296 - (4294967296 % bound);
+  const words = new Uint32Array(1);
+  for (;;) {
+    crypto.getRandomValues(words);
+    if (words[0] < limit) return words[0] % bound;
+  }
+}
+
+export function generatePassword(length = PASSWORD_DEFAULT) {
+  const requested = Math.floor(Number(length));
+  const size = Number.isFinite(requested) && requested > 0 ? Math.min(PASSWORD_MAX, Math.max(PASSWORD_MIN, requested)) : PASSWORD_DEFAULT;
+  const classes = [LOWER, UPPER, DIGITS, SYMBOLS];
+  const alphabet = classes.join('');
+  const characters = Array.from({ length: size }, () => alphabet[randomIndex(alphabet.length)]);
+  // one guaranteed character per class, then shuffled so none is positional
+  classes.forEach((charset, slot) => { characters[slot] = charset[randomIndex(charset.length)]; });
+  for (let index = characters.length - 1; index > 0; index -= 1) {
+    const swap = randomIndex(index + 1);
+    [characters[index], characters[swap]] = [characters[swap], characters[index]];
+  }
+  return characters.join('');
+}
